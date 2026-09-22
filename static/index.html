@@ -1,0 +1,219 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PDF Editor</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#f4f4f2; --panel:#fff; --line:#ddd; --ink:#1a1a1a; --muted:#666; --accent:#0b5fff; --hit:rgba(11,95,255,.12); }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif; color:var(--ink); background:var(--bg); display:grid; grid-template-columns:300px 1fr; height:100vh; }
+  aside { background:var(--panel); border-right:1px solid var(--line); padding:16px; overflow:auto; display:flex; flex-direction:column; gap:18px; }
+  main { overflow:auto; padding:20px; }
+  h1 { font-size:16px; margin:0 0 4px; }
+  h2 { font-size:12px; text-transform:uppercase; letter-spacing:.04em; color:var(--muted); margin:0 0 8px; }
+  .drop { border:2px dashed var(--line); border-radius:8px; padding:18px; text-align:center; color:var(--muted); cursor:pointer; }
+  .drop.over { border-color:var(--accent); color:var(--accent); }
+  input[type=file] { display:none; }
+  ul { list-style:none; margin:0; padding:0; }
+  li.file { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; cursor:pointer; }
+  li.file:hover { background:#f0f0f0; }
+  li.file.active { background:var(--hit); }
+  li.file .name { flex:1; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  li.file small { color:var(--muted); }
+  li.file button { border:0; background:none; color:var(--muted); cursor:pointer; font-size:16px; line-height:1; }
+  label { display:block; font-size:12px; color:var(--muted); margin:8px 0 2px; }
+  input[type=text] { width:100%; padding:7px 9px; border:1px solid var(--line); border-radius:6px; font:inherit; }
+  .row { display:flex; gap:8px; align-items:center; }
+  button.btn { padding:7px 12px; border:1px solid var(--line); background:#fff; border-radius:6px; cursor:pointer; font:inherit; }
+  button.btn.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.btn:disabled { opacity:.5; cursor:default; }
+  .toolbar { display:flex; align-items:center; gap:10px; margin-bottom:12px; }
+  .toolbar .spacer { flex:1; }
+  #stage { position:relative; display:inline-block; box-shadow:0 2px 12px rgba(0,0,0,.12); background:#fff; }
+  #stage img { display:block; }
+  .span { position:absolute; border:1px solid transparent; cursor:text; }
+  .span:hover { border-color:var(--accent); background:var(--hit); }
+  #editor { position:absolute; display:none; z-index:5; background:#fff; border:1px solid var(--accent); border-radius:6px; padding:8px; box-shadow:0 4px 16px rgba(0,0,0,.18); min-width:260px; }
+  #editor input { margin-bottom:6px; }
+  #editor .meta { font-size:11px; color:var(--muted); margin-bottom:6px; }
+  #log { font-size:12px; color:var(--muted); white-space:pre-wrap; }
+  .empty { color:var(--muted); padding:40px; text-align:center; }
+</style>
+</head>
+<body>
+<aside>
+  <div>
+    <h1>PDF Editor</h1>
+    <div class="drop" id="drop">Drop PDFs here or click to choose</div>
+    <input type="file" id="fileInput" accept="application/pdf" multiple>
+  </div>
+
+  <div>
+    <h2>Files</h2>
+    <ul id="files"></ul>
+    <div class="row" style="margin-top:8px">
+      <button class="btn" id="downloadAll" disabled>Download all (zip)</button>
+    </div>
+  </div>
+
+  <div>
+    <h2>Bulk find and replace</h2>
+    <label>Find</label><input type="text" id="find">
+    <label>Replace with</label><input type="text" id="replace">
+    <label class="row" style="margin-top:8px"><input type="checkbox" id="caseSensitive" checked> Case sensitive</label>
+    <div class="row" style="margin-top:8px">
+      <button class="btn primary" id="bulkAll" disabled>Apply to all files</button>
+      <button class="btn" id="bulkOne" disabled>This file only</button>
+    </div>
+    <div id="log" style="margin-top:8px"></div>
+  </div>
+</aside>
+
+<main>
+  <div class="toolbar">
+    <button class="btn" id="prev" disabled>&larr;</button>
+    <span id="pageLabel">No file open</span>
+    <button class="btn" id="next" disabled>&rarr;</button>
+    <span class="spacer"></span>
+    <span id="status" style="color:var(--muted)"></span>
+    <button class="btn" id="download" disabled>Download this PDF</button>
+  </div>
+  <div id="stage"><div class="empty">Upload a PDF to start. Click any text on the page to edit it.</div></div>
+  <div id="editor">
+    <div class="meta" id="editorMeta"></div>
+    <input type="text" id="editorText">
+    <div class="row">
+      <button class="btn primary" id="editorSave">Save</button>
+      <button class="btn" id="editorCancel">Cancel</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const SCALE = 1.5;
+const state = { files: [], active: null, page: 0, spans: [], pageW: 0, pageH: 0, editing: null };
+const $ = id => document.getElementById(id);
+
+// ---- upload ----
+const drop = $('drop'), fileInput = $('fileInput');
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); upload(e.dataTransfer.files); };
+fileInput.onchange = () => { upload(fileInput.files); fileInput.value = ''; };
+
+async function upload(fileList) {
+  const fd = new FormData();
+  for (const f of fileList) fd.append('files', f);
+  const r = await fetch('/upload', { method: 'POST', body: fd });
+  if (!r.ok) { setStatus((await r.json()).detail); return; }
+  const added = await r.json();
+  state.files.push(...added);
+  renderFiles();
+  if (!state.active) openFile(added[0].id);
+}
+
+// ---- file list ----
+function renderFiles() {
+  const ul = $('files'); ul.innerHTML = '';
+  for (const f of state.files) {
+    const li = document.createElement('li');
+    li.className = 'file' + (f.id === state.active ? ' active' : '');
+    li.innerHTML = `<span class="name" title="${f.name}">${f.name}</span><small>${f.pages}p</small><button title="Remove">&times;</button>`;
+    li.querySelector('.name').onclick = () => openFile(f.id);
+    li.querySelector('button').onclick = e => { e.stopPropagation(); removeFile(f.id); };
+    ul.appendChild(li);
+  }
+  const has = state.files.length > 0;
+  $('downloadAll').disabled = !has; $('bulkAll').disabled = !has;
+  $('bulkOne').disabled = !state.active; $('download').disabled = !state.active;
+}
+
+async function removeFile(id) {
+  await fetch('/doc/' + id, { method: 'DELETE' });
+  state.files = state.files.filter(f => f.id !== id);
+  if (state.active === id) { state.active = null; $('stage').innerHTML = '<div class="empty">Select a file.</div>'; $('pageLabel').textContent = 'No file open'; }
+  renderFiles();
+}
+
+function openFile(id) { state.active = id; state.page = 0; renderFiles(); loadPage(); }
+
+// ---- page view ----
+async function loadPage() {
+  const f = state.files.find(x => x.id === state.active);
+  const r = await fetch(`/doc/${f.id}/page/${state.page}/spans`);
+  const d = await r.json();
+  state.spans = d.spans; state.pageW = d.width; state.pageH = d.height;
+  const stage = $('stage');
+  stage.innerHTML = '';
+  const img = new Image();
+  img.src = `/doc/${f.id}/page/${state.page}.png?scale=${SCALE}&t=${Date.now()}`;
+  img.width = d.width * SCALE; img.height = d.height * SCALE;
+  stage.appendChild(img);
+  d.spans.forEach((s, i) => {
+    const el = document.createElement('div');
+    el.className = 'span';
+    const [x0, y0, x1, y1] = s.bbox;
+    Object.assign(el.style, { left: x0 * SCALE + 'px', top: y0 * SCALE + 'px', width: (x1 - x0) * SCALE + 'px', height: (y1 - y0) * SCALE + 'px' });
+    el.title = `${s.font} ${s.size.toFixed(1)}pt`;
+    el.onclick = e => { e.stopPropagation(); openEditor(i, el); };
+    stage.appendChild(el);
+  });
+  $('pageLabel').textContent = `${f.name}  ·  page ${state.page + 1} / ${f.pages}`;
+  $('prev').disabled = state.page === 0; $('next').disabled = state.page >= f.pages - 1;
+  setStatus(d.spans.length ? `${d.spans.length} editable text runs` : 'No text found on this page (scanned image?)');
+}
+$('prev').onclick = () => { state.page--; loadPage(); };
+$('next').onclick = () => { state.page++; loadPage(); };
+
+// ---- inline editor ----
+const editor = $('editor');
+function openEditor(i, el) {
+  const s = state.spans[i];
+  state.editing = i;
+  $('editorMeta').textContent = `${s.font} · ${s.size.toFixed(1)}pt`;
+  $('editorText').value = s.text;
+  const main = document.querySelector('main');
+  editor.style.display = 'block';
+  editor.style.left = (el.offsetLeft + main.scrollLeft + 20) + 'px';
+  editor.style.top = (el.offsetTop + el.offsetHeight + main.scrollTop + 24) + 'px';
+  $('editorText').focus(); $('editorText').select();
+}
+function closeEditor() { editor.style.display = 'none'; state.editing = null; }
+$('editorCancel').onclick = closeEditor;
+$('editorText').onkeydown = e => { if (e.key === 'Enter') saveEdit(); if (e.key === 'Escape') closeEditor(); };
+$('editorSave').onclick = saveEdit;
+document.addEventListener('click', e => { if (!editor.contains(e.target) && !e.target.classList.contains('span')) closeEditor(); });
+
+async function saveEdit() {
+  const s = state.spans[state.editing];
+  const text = $('editorText').value;
+  if (text === s.text) { closeEditor(); return; }
+  const r = await fetch(`/doc/${state.active}/edit`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ page: state.page, span: s, text }) });
+  const d = await r.json();
+  closeEditor();
+  setStatus(d.font_preserved ? 'Saved with original font' : 'Saved with fallback font (original lacked those glyphs)');
+  loadPage();
+}
+
+// ---- bulk ----
+async function runBulk(ids) {
+  const body = { ids, find: $('find').value, replace: $('replace').value, case_sensitive: $('caseSensitive').checked };
+  const r = await fetch('/bulk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (!r.ok) { $('log').textContent = (await r.json()).detail; return; }
+  const rep = await r.json();
+  $('log').textContent = rep.map(x => `${x.name}: ${x.replaced} replaced (${x.font_preserved} kept original font)`).join('\n');
+  if (state.active) loadPage();
+}
+$('bulkAll').onclick = () => runBulk(state.files.map(f => f.id));
+$('bulkOne').onclick = () => runBulk([state.active]);
+
+// ---- download ----
+$('download').onclick = () => { location.href = `/doc/${state.active}/download`; };
+$('downloadAll').onclick = () => { location.href = '/download-all?ids=' + state.files.map(f => f.id).join(','); };
+
+function setStatus(t) { $('status').textContent = t; }
+</script>
+</body>
+</html>
