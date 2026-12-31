@@ -1,6 +1,10 @@
 # PDF Editor
 
-Edit text inside any PDF while keeping the original font, size, colour and position. Single edits by clicking on the page, or bulk find-and-replace across many files at once.
+Change a name, a date or a price across a hundred PDFs in one go, and the text still looks like the original.
+
+This tool edits text inside any PDF while keeping the font, size, colour and position. Click a line on the page to edit it, or run one find-and-replace across many files and download them all as a zip. Paid PDF sites charge for this and most of them swap your font. This one runs on your own computer, so the files stay with you.
+
+**Good for:** offer letters, certificates, invoices, price lists and agreements, where the same detail changes in many files.
 
 ## Run locally (Windows)
 
@@ -51,3 +55,15 @@ Railway and Render also work: point them at this repo, they detect the Dockerfil
 | GET | /doc/{id}/download | | edited PDF |
 | GET | /download-all?ids=a,b,c | | zip of edited PDFs |
 | DELETE | /doc/{id} | | drop from memory |
+
+## Built with
+
+FastAPI, PyMuPDF and fontTools. PyMuPDF is licensed under AGPL-3.0.
+
+## Work with me
+
+I build tools and automations like this for businesses: document workflows, CRMs, lead systems and the reporting around them.
+
+If your team edits the same documents by hand every week, write to me at
+[chincholkar.shivraj1@gmail.com](mailto:chincholkar.shivraj1@gmail.com). More of
+my work is on my [GitHub profile](https://github.com/digitalshivraj).
